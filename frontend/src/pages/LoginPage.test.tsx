@@ -47,7 +47,7 @@ async function submitLogin(email: string) {
   const user = userEvent.setup()
   await user.type(screen.getByLabelText('Email'), email)
   await user.type(screen.getByLabelText('Mật khẩu'), 'password123')
-  await user.click(screen.getByRole('button', { name: /^Đăng nhập/ }))
+  await user.click(screen.getByRole('button', { name: 'Đăng nhập', exact: true }))
   return user
 }
 

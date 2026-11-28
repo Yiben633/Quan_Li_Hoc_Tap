@@ -1,5 +1,8 @@
 import { LogOut, Settings, UserRound } from 'lucide-react'
+import { useState } from 'react'
+import toast from 'react-hot-toast'
 import { Link } from 'react-router-dom'
+import { logout } from '../services/apiClient'
 import { useAuthStore } from '../stores/authStore'
 import { Avatar, Dropdown } from './ui'
 
@@ -18,7 +21,17 @@ function accountRole(roles: string[]) {
 
 export function UserAccountMenu({ variant, collapsed = false, onNavigate }: UserAccountMenuProps) {
   const user = useAuthStore((state) => state.user)
-  const clearSession = useAuthStore((state) => state.clearSession)
+  const [isLoggingOut, setIsLoggingOut] = useState(false)
+  async function handleLogout() {
+    setIsLoggingOut(true)
+    try {
+      await logout()
+    } catch {
+      toast.error('Chưa thể đăng xuất. Vui lòng thử lại.')
+    } finally {
+      setIsLoggingOut(false)
+    }
+  }
   const name = user?.fullName ?? 'Bạn'
   const role = accountRole(user?.roles ?? [])
   const avatarSrc = user?.avatarUrl ?? undefined
@@ -33,7 +46,7 @@ export function UserAccountMenu({ variant, collapsed = false, onNavigate }: User
       <div className="user-menu-head"><Avatar name={name} src={avatarSrc} /><div><strong>{name}</strong><p>{user?.email ?? ''}</p></div></div>
       <Link className="menu-item" to="/settings" onClick={onNavigate}><UserRound size={16} /> Hồ sơ cá nhân</Link>
       <Link className="menu-item" to="/settings" onClick={onNavigate}><Settings size={16} /> Cài đặt</Link>
-      <button className="menu-item danger-text" onClick={clearSession}><LogOut size={16} /> Đăng xuất</button>
+      <button type="button" className="menu-item danger-text" disabled={isLoggingOut} onClick={handleLogout}><LogOut size={16} /> Đăng xuất</button>
     </Dropdown>
   </div>
 }

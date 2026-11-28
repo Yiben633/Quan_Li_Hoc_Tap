@@ -25,11 +25,12 @@ function getRefreshToken(req: Request, bodyToken?: string) {
   return req.cookies?.[COOKIE_NAME] ?? bodyToken;
 }
 
-function setAuthCookies(res: Response, refreshToken: string) {
+function setAuthCookies(res: Response, refreshToken: string, remember = true) {
   const csrfToken = randomBytes(32).toString('hex');
-  res.cookie(COOKIE_NAME, refreshToken, cookieOptions);
-  res.clearCookie(CSRF_COOKIE_NAME, legacyCsrfCookieOptions);
-  res.cookie(CSRF_COOKIE_NAME, csrfToken, csrfCookieOptions);
+  const maxAge = remember ? cookieOptions.maxAge : undefined;
+  res.cookie(COOKIE_NAME, refreshToken, { ...cookieOptions, maxAge });
+  res.clearCookie(CSRF_COOKIE_NAME, { ...legacyCsrfCookieOptions, maxAge: undefined });
+  res.cookie(CSRF_COOKIE_NAME, csrfToken, { ...csrfCookieOptions, maxAge });
   return csrfToken;
 }
 
@@ -73,7 +74,7 @@ export async function register(req: Request, res: Response) {
 export async function login(req: Request, res: Response) {
   try {
     const result = await service.login(req.body.email, req.body.password, context(req));
-    const csrfToken = setAuthCookies(res, result.refreshToken);
+    const csrfToken = setAuthCookies(res, result.refreshToken, req.body.remember);
     return sendSuccess(res, 'Login successful', { user: result.user, accessToken: result.accessToken, csrfToken });
   } catch (error) { return handleError(req, res, error); }
 }
@@ -84,7 +85,7 @@ export async function refresh(req: Request, res: Response) {
     const rawToken = getRefreshToken(req, req.body.refreshToken);
     if (!rawToken) return sendError(res, 'Refresh token required', undefined, 401);
     const result = await service.refresh(rawToken, context(req));
-    const csrfToken = setAuthCookies(res, result.refreshToken);
+    const csrfToken = setAuthCookies(res, result.refreshToken, req.body.remember);
     return sendSuccess(res, 'Token refreshed', { user: result.user, accessToken: result.accessToken, csrfToken });
   } catch (error) { return handleError(req, res, error); }
 }

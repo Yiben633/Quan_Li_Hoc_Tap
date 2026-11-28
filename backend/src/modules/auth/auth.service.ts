@@ -161,31 +161,46 @@ export async function register(input: {
 }
 
 export async function login(email: string, password: string, context: { ipAddress?: string; userAgent?: string }) {
-  const user = await getUserWithRoles(email);
-  if (!user) throw Object.assign(new Error(getLoginLockMessage()), { statusCode: 401 });
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
-    throw Object.assign(new Error('Account temporarily locked. Try again in 15 minutes.'), { statusCode: 423 });
-  }
-
-  const validPassword = await bcrypt.compare(password, user.passwordHash);
-  if (!validPassword) {
+  let user = await getUserWithRoles(email);
+  let checkedHash: string | undefined;
+  let validPassword = false;
+  while (user) {
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw Object.assign(new Error('Account temporarily locked. Try again in 15 minutes.'), { statusCode: 423 });
+    }
+    if (checkedHash !== user.passwordHash) {
+      checkedHash = user.passwordHash;
+      validPassword = await bcrypt.compare(password, checkedHash);
+    }
     const nextFailures = user.failedLoginCount + 1;
-    await prisma.user.update({
-      where: { id: user.id },
+    const lockAccount = !validPassword && nextFailures >= MAX_LOGIN_FAILURES;
+    const updated = await prisma.user.updateMany({
+      where: {
+        id: user.id,
+        deletedAt: null,
+        passwordHash: checkedHash,
+        failedLoginCount: user.failedLoginCount,
+        lockedUntil: user.lockedUntil,
+      },
       data: {
-        failedLoginCount: nextFailures >= MAX_LOGIN_FAILURES ? 0 : nextFailures,
-        lockedUntil: nextFailures >= MAX_LOGIN_FAILURES ? new Date(Date.now() + LOCK_DURATION_MS) : null,
+        failedLoginCount: validPassword || lockAccount ? 0 : nextFailures,
+        lockedUntil: lockAccount ? new Date(Date.now() + LOCK_DURATION_MS) : null,
       },
     });
-    await addActivityLog('auth.login_failed', user.id, context);
-    throw Object.assign(new Error(getLoginLockMessage()), { statusCode: 401 });
+    if (updated.count === 0) {
+      user = await getUserWithRoles(email);
+      continue;
+    }
+    if (!validPassword) {
+      await addActivityLog('auth.login_failed', user.id, context);
+      break;
+    }
+    const roles = user.roles.map(({ role }) => role.name);
+    const tokens = await issueTokens(user.id, roles);
+    await addActivityLog('auth.login', user.id, context);
+    return { user: toSafeUser(user), ...tokens };
   }
-
-  await prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null } });
-  const roles = user.roles.map(({ role }) => role.name);
-  const tokens = await issueTokens(user.id, roles);
-  await addActivityLog('auth.login', user.id, context);
-  return { user: toSafeUser(user), ...tokens };
+  throw Object.assign(new Error(getLoginLockMessage()), { statusCode: 401 });
 }
 
 export async function refresh(rawToken: string, context: { ipAddress?: string; userAgent?: string }) {
@@ -199,12 +214,19 @@ export async function refresh(rawToken: string, context: { ipAddress?: string; u
   }
   const roles = stored.user.roles.map(({ role }) => role.name);
   const nextToken = createRefreshToken();
-  await prisma.$transaction([
-    prisma.refreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } }),
-    prisma.refreshToken.create({
+  await prisma.$transaction(async (tx) => {
+    const now = new Date();
+    const revoked = await tx.refreshToken.updateMany({
+      where: { id: stored.id, revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
+    });
+    if (revoked.count !== 1) {
+      throw Object.assign(new Error('Invalid or expired refresh token'), { statusCode: 401 });
+    }
+    await tx.refreshToken.create({
       data: { userId: stored.userId, tokenHash: hashToken(nextToken), expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS) },
-    }),
-  ]);
+    });
+  });
   await addActivityLog('auth.refresh', stored.userId, context);
   return { user: toSafeUser(stored.user), accessToken: createAccessToken(stored.userId, roles), refreshToken: nextToken };
 }
