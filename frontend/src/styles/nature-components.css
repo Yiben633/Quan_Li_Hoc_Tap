@@ -15,8 +15,12 @@
   user-select: none;
 }
 
-.nature-mascot {
+/* Page layouts can override the default positioning regardless of import order. */
+:where(.nature-mascot) {
   position: relative;
+}
+
+.nature-mascot {
   overflow: visible;
 }
 
